@@ -1,13 +1,13 @@
-import type { User, Child, Event, Booking } from './types';
+import type { User, Child, Event, Booking, Notification } from './types';
 import { BookOpen, Calendar, Presentation } from 'lucide-react';
 import { add, set } from 'date-fns';
 
 const today = new Date();
 
 export const childrenData: Child[] = [
-  { id: 'child1', name: 'Alex Smith', classId: 'classA' },
-  { id: 'child2', name: 'Jamie Smith', classId: 'classC' },
-  { id: 'child3', name: 'Ben Johnson', classId: 'classB' },
+  { id: 'child1', name: 'Alex Smith', classId: 'classA', grade: 'Grade 5' },
+  { id: 'child2', name: 'Jamie Smith', classId: 'classC', grade: 'Grade 3' },
+  { id: 'child3', name: 'Ben Johnson', classId: 'classB', grade: 'Grade 7' },
 ];
 
 export const usersData: User[] = [
@@ -58,6 +58,7 @@ export const eventsData: Event[] = [
     type: 'Parent-Teacher Meeting',
     icon: BookOpen,
     image: 'https://picsum.photos/600/400?random=1',
+    duration: 30,
     availableSlots: generateSlots(PTMDate, ['teacher1', 'teacher2', 'teacher3'], 9, 17, 30),
   },
   {
@@ -68,6 +69,7 @@ export const eventsData: Event[] = [
     type: 'Open Day',
     icon: Calendar,
     image: 'https://picsum.photos/600/400?random=2',
+    duration: 60,
     availableSlots: generateSlots(OpenDayDate, ['teacher1', 'teacher2'], 10, 15, 60),
   },
   {
@@ -78,6 +80,7 @@ export const eventsData: Event[] = [
     type: 'Special Activity',
     icon: Presentation,
     image: 'https://picsum.photos/600/400?random=3',
+    duration: 45,
     availableSlots: generateSlots(ActivityDate, ['teacher3'], 11, 14, 45),
   },
 ];
@@ -92,6 +95,7 @@ export const bookingsData: Booking[] = [
     startTime: set(PTMDate, { hours: 10, minutes: 30 }),
     endTime: set(PTMDate, { hours: 11, minutes: 0 }),
     status: 'confirmed',
+    meetingType: 'physical',
   },
   {
     id: 'booking2',
@@ -102,5 +106,17 @@ export const bookingsData: Booking[] = [
     startTime: set(PTMDate, { hours: 14, minutes: 0 }),
     endTime: set(PTMDate, { hours: 14, minutes: 30 }),
     status: 'confirmed',
+    meetingType: 'online',
+  },
+];
+
+export const notificationsData: Notification[] = [
+  {
+    id: 'notif1',
+    userId: 'parent1',
+    type: 'booking_confirmed',
+    message: 'Your booking for Parent-Teacher Meeting has been confirmed.',
+    read: false,
+    createdAt: new Date(),
   },
 ];

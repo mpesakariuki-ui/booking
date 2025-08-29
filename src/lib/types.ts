@@ -6,6 +6,7 @@ export interface Child {
   id: string;
   name: string;
   classId: string;
+  grade: string;
 }
 
 export interface User {
@@ -30,6 +31,9 @@ export interface Event {
   type: 'Open Day' | 'Parent-Teacher Meeting' | 'Special Activity';
   icon: LucideIcon;
   image: string;
+  thumbnail?: string;
+  documents?: { name: string; url: string; size: string }[];
+  duration: number; // in minutes
   availableSlots: TimeSlot[];
 }
 
@@ -42,4 +46,15 @@ export interface Booking {
   startTime: Date;
   endTime: Date;
   status: 'confirmed' | 'pending' | 'cancelled' | 'missed';
+  meetingType: 'physical' | 'online';
+  apologyMessage?: string;
+}
+
+export interface Notification {
+  id: string;
+  userId: string;
+  type: 'booking_confirmed' | 'booking_pending' | 'booking_cancelled' | 'booking_missed';
+  message: string;
+  read: boolean;
+  createdAt: Date;
 }

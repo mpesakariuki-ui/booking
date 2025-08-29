@@ -10,11 +10,18 @@ import {
   CheckCircle,
   Clock,
   User,
+  Monitor,
+  MapPin,
+  MessageSquare,
+  Users as UsersIcon,
+  Edit,
+  Trash2,
+  MoreVertical,
 } from "lucide-react";
 
 import { useToast } from "@/hooks/use-toast";
 import { eventsData, bookingsData as initialBookings, usersData } from "@/lib/data";
-import type { User as Parent, Event, Booking, Child, TimeSlot } from "@/lib/types";
+import type { User as Parent, Event, Booking, Child, TimeSlot, Notification } from "@/lib/types";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -42,6 +49,13 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Calendar } from "@/components/ui/calendar";
 import { Badge } from "@/components/ui/badge";
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import { Checkbox } from "@/components/ui/checkbox";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "@/components/ui/alert-dialog";
+import Notifications from "@/components/notifications";
 
 interface ParentPortalProps {
   user: Parent;
@@ -51,13 +65,16 @@ export default function ParentPortal({ user }: ParentPortalProps) {
   const { toast } = useToast();
   const [bookings, setBookings] = React.useState<Booking[]>(initialBookings);
   const [selectedEvent, setSelectedEvent] = React.useState<Event | null>(null);
-  const [selectedChild, setSelectedChild] = React.useState<string | undefined>(
-    user.children?.[0]?.id
-  );
+  const [selectedChildren, setSelectedChildren] = React.useState<string[]>([]);
   const [selectedSlot, setSelectedSlot] = React.useState<TimeSlot | null>(
     null
   );
+  const [meetingType, setMeetingType] = React.useState<'physical' | 'online'>('physical');
   const [isBooking, setIsBooking] = React.useState(false);
+  const [apologyDialog, setApologyDialog] = React.useState<string | null>(null);
+  const [apologyMessage, setApologyMessage] = React.useState('');
+  const [editingBooking, setEditingBooking] = React.useState<Booking | null>(null);
+  const [deletingBooking, setDeletingBooking] = React.useState<string | null>(null);
   const [selectedDate, setSelectedDate] = React.useState<Date | undefined>(
     new Date()
   );
@@ -72,52 +89,77 @@ export default function ParentPortal({ user }: ParentPortalProps) {
   }, [bookings]);
 
   const handleBookSlot = () => {
-    if (!selectedEvent || !selectedSlot || !selectedChild) return;
+    if (!selectedEvent || !selectedSlot || selectedChildren.length === 0) return;
 
     setIsBooking(true);
-    const newBookingStartTime = selectedSlot.startTime;
-    const bookingDuration = selectedEvent.type === 'Open Day' ? 60 : 30;
-
-    const conflict = parentBookings.some((existingBooking) => {
-      const timeDiff = Math.abs(
-        differenceInMinutes(newBookingStartTime, existingBooking.startTime)
-      );
-      return timeDiff < bookingDuration + 45;
-    });
-
-    if (conflict) {
+    const bookingDuration = selectedEvent.duration;
+    const newBookings: Booking[] = [];
+    
+    // Check if the selected slot is already booked by someone else
+    const slotKey = `${selectedSlot.startTime.getTime()}-${selectedSlot.teacherId}`;
+    const isSlotTaken = bookedSlotTimes.has(slotKey);
+    
+    if (isSlotTaken) {
       toast({
         variant: "destructive",
-        title: "Booking Conflict",
-        description:
-          "You must leave at least a 45-minute gap between your bookings.",
+        title: "Slot Unavailable",
+        description: "This time slot has been taken by another parent. Please select a different time.",
       });
       setIsBooking(false);
       return;
     }
+    
+    // Calculate start times for each child with 45-minute gaps
+    selectedChildren.forEach((childId, index) => {
+      const startTime = addMinutes(selectedSlot.startTime, index * (bookingDuration + 45));
+      const endTime = addMinutes(startTime, bookingDuration);
+      
+      newBookings.push({
+        id: `booking-${Date.now()}-${index}`,
+        eventId: selectedEvent.id,
+        parentId: user.id,
+        childId: childId,
+        teacherId: selectedSlot.teacherId,
+        startTime: startTime,
+        endTime: endTime,
+        status: "confirmed",
+        meetingType: meetingType,
+      });
+    });
 
     // Simulate booking process
     setTimeout(() => {
-      const newBooking: Booking = {
-        id: `booking-${Date.now()}`,
-        eventId: selectedEvent.id,
-        parentId: user.id,
-        childId: selectedChild,
-        teacherId: selectedSlot.teacherId,
-        startTime: newBookingStartTime,
-        endTime: addMinutes(newBookingStartTime, bookingDuration),
-        status: "confirmed",
-      };
-
-      setBookings((prev) => [...prev, newBooking]);
+      setBookings((prev) => [...prev, ...newBookings]);
+      
       toast({
-        title: "Booking Confirmed!",
-        description: `Your appointment for ${selectedEvent.title} is set.`,
+        title: "Bookings Confirmed!",
+        description: `${selectedChildren.length} appointment(s) booked for ${selectedEvent.title} with 45-minute intervals.`,
       });
       setIsBooking(false);
       setSelectedEvent(null);
       setSelectedSlot(null);
+      setSelectedChildren([]);
+      setMeetingType('physical');
     }, 1000);
+  };
+
+  const handleCancelBooking = (bookingId: string) => {
+    setBookings(prev => prev.filter(b => b.id !== bookingId));
+    toast({
+      title: "Booking Cancelled",
+      description: "Your appointment has been cancelled successfully.",
+    });
+    setDeletingBooking(null);
+  };
+
+  const handleRescheduleBooking = (booking: Booking) => {
+    const event = eventsData.find(e => e.id === booking.eventId);
+    if (event) {
+      setSelectedEvent(event);
+      setSelectedChildren([booking.childId]);
+      setMeetingType(booking.meetingType);
+      setEditingBooking(booking);
+    }
   };
 
   return (
@@ -129,49 +171,72 @@ export default function ParentPortal({ user }: ParentPortalProps) {
           <TabsTrigger value="schedule">My Schedule</TabsTrigger>
         </TabsList>
         <TabsContent value="events">
-          <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-3 mt-4">
-            {eventsData.map((event) => (
-              <Card key={event.id} className="flex flex-col">
-                <CardHeader className="p-0">
-                  <Image
-                    src={event.image}
-                    alt={event.title}
-                    width={600}
-                    height={400}
-                    data-ai-hint="school event"
-                    className="rounded-t-lg aspect-[3/2] object-cover"
-                  />
-                </CardHeader>
-                <CardContent className="flex-grow p-6">
-                  <div className="flex items-center gap-2 mb-2 text-primary">
-                    <event.icon className="w-5 h-5" />
-                    <CardDescription className="font-semibold text-primary">
-                      {event.type}
-                    </CardDescription>
-                  </div>
-                  <CardTitle className="mb-2 font-headline">{event.title}</CardTitle>
-                  <p className="text-muted-foreground text-sm flex-grow">
-                    {event.description}
-                  </p>
-                </CardContent>
-                <CardFooter>
-                  <Button
-                    onClick={() => setSelectedEvent(event)}
-                    className="w-full"
-                  >
-                    Book Appointment <ArrowRight className="ml-2 h-4 w-4" />
-                  </Button>
-                </CardFooter>
-              </Card>
-            ))}
+          <div className="grid gap-6 md:grid-cols-1 lg:grid-cols-2 mt-4">
+            {eventsData.map((event) => {
+              const availableSlots = event.availableSlots.filter(slot => 
+                !bookedSlotTimes.has(`${slot.startTime.getTime()}-${slot.teacherId}`)
+              ).length;
+              
+              return (
+                <Card key={event.id} className="flex flex-col hover:shadow-lg transition-shadow">
+                  <CardHeader className="p-0">
+                    <Image
+                      src={event.image}
+                      alt={event.title}
+                      width={600}
+                      height={300}
+                      data-ai-hint="school event"
+                      className="rounded-t-lg aspect-[2/1] object-cover"
+                    />
+                  </CardHeader>
+                  <CardContent className="flex-grow p-6">
+                    <div className="flex items-center justify-between mb-3">
+                      <div className="flex items-center gap-2 text-primary">
+                        <event.icon className="w-5 h-5" />
+                        <span className="font-semibold text-sm">{event.type}</span>
+                      </div>
+                      <Badge variant="secondary">
+                        {availableSlots} slots available
+                      </Badge>
+                    </div>
+                    <CardTitle className="mb-3 font-headline text-xl">{event.title}</CardTitle>
+                    <p className="text-muted-foreground text-sm mb-4">
+                      {event.description}
+                    </p>
+                    <div className="flex items-center gap-4 text-sm text-muted-foreground">
+                      <div className="flex items-center gap-1">
+                        <CalendarIcon className="w-4 h-4" />
+                        <span>{format(event.date, "PPP")}</span>
+                      </div>
+                      <div className="flex items-center gap-1">
+                        <Clock className="w-4 h-4" />
+                        <span>{event.duration} min</span>
+                      </div>
+                    </div>
+                  </CardContent>
+                  <CardFooter>
+                    <Button
+                      onClick={() => setSelectedEvent(event)}
+                      className="w-full h-12"
+                      disabled={availableSlots === 0}
+                    >
+                      {availableSlots === 0 ? 'Fully Booked' : 'Book Appointment'}
+                      {availableSlots > 0 && <ArrowRight className="ml-2 h-4 w-4" />}
+                    </Button>
+                  </CardFooter>
+                </Card>
+              );
+            })}
           </div>
         </TabsContent>
         <TabsContent value="schedule">
-          <Card className="mt-4">
-            <CardHeader>
-              <CardTitle className="font-headline">My Confirmed Bookings</CardTitle>
-              <CardDescription>View your schedule at a glance.</CardDescription>
-            </CardHeader>
+          <div className="grid gap-6 mt-4">
+            <Notifications user={user} />
+            <Card>
+              <CardHeader>
+                <CardTitle className="font-headline">My Confirmed Bookings</CardTitle>
+                <CardDescription>View your schedule at a glance.</CardDescription>
+              </CardHeader>
             <CardContent className="grid md:grid-cols-2 gap-6">
               <div>
                 <Calendar
@@ -197,19 +262,55 @@ export default function ParentPortal({ user }: ParentPortalProps) {
                         const child = user.children?.find(c => c.id === booking.childId);
                         const teacher = usersData.find(t => t.id === booking.teacherId);
                         return (
-                           <li key={booking.id} className="p-4 rounded-lg border bg-card flex items-start gap-4">
-                             <div className="bg-primary/10 text-primary p-2 rounded-full">
-                               {event && <event.icon className="w-6 h-6"/>}
+                           <li key={booking.id} className="p-4 rounded-lg border bg-card">
+                             <div className="flex items-start gap-4">
+                               <div className="bg-primary/10 text-primary p-2 rounded-full">
+                                 {event && <event.icon className="w-6 h-6"/>}
+                               </div>
+                               <div className="flex-grow">
+                                  <div className="flex items-start justify-between">
+                                    <div>
+                                      <p className="font-semibold">{event?.title}</p>
+                                      <p className="text-sm text-muted-foreground flex items-center gap-2"><Clock className="w-4 h-4"/>{format(booking.startTime, 'p')} - {format(booking.endTime, 'p')}</p>
+                                    </div>
+                                    <DropdownMenu>
+                                      <DropdownMenuTrigger asChild>
+                                        <Button variant="ghost" size="sm">
+                                          <MoreVertical className="w-4 h-4" />
+                                        </Button>
+                                      </DropdownMenuTrigger>
+                                      <DropdownMenuContent align="end">
+                                        <DropdownMenuItem onClick={() => handleRescheduleBooking(booking)}>
+                                          <Edit className="w-4 h-4 mr-2" />
+                                          Reschedule
+                                        </DropdownMenuItem>
+                                        <DropdownMenuItem onClick={() => setApologyDialog(booking.id)}>
+                                          <MessageSquare className="w-4 h-4 mr-2" />
+                                          Send Apology
+                                        </DropdownMenuItem>
+                                        <DropdownMenuItem 
+                                          onClick={() => setDeletingBooking(booking.id)}
+                                          className="text-destructive"
+                                        >
+                                          <Trash2 className="w-4 h-4 mr-2" />
+                                          Cancel Booking
+                                        </DropdownMenuItem>
+                                      </DropdownMenuContent>
+                                    </DropdownMenu>
+                                  </div>
+                                  <p className="text-sm text-muted-foreground flex items-center gap-2 mt-1"><User className="w-4 h-4"/>For {child?.name} ({child?.grade}) with {teacher?.name}</p>
+                                  <div className="flex items-center justify-between mt-2">
+                                    <p className="text-sm text-muted-foreground flex items-center gap-2">
+                                      {booking.meetingType === 'online' ? <Monitor className="w-4 h-4"/> : <MapPin className="w-4 h-4"/>}
+                                      {booking.meetingType === 'online' ? 'Online Meeting' : 'Physical Meeting'}
+                                    </p>
+                                    <Badge variant={booking.status === 'confirmed' ? 'default' : booking.status === 'cancelled' ? 'destructive' : 'secondary'}>
+                                      <CheckCircle className="w-3.5 h-3.5 mr-1"/>
+                                      {booking.status}
+                                    </Badge>
+                                  </div>
+                               </div>
                              </div>
-                             <div className="flex-grow">
-                                <p className="font-semibold">{event?.title}</p>
-                                <p className="text-sm text-muted-foreground flex items-center gap-2"><Clock className="w-4 h-4"/>{format(booking.startTime, 'p')} - {format(booking.endTime, 'p')}</p>
-                                <p className="text-sm text-muted-foreground flex items-center gap-2"><User className="w-4 h-4"/>For {child?.name} with {teacher?.name}</p>
-                             </div>
-                             <Badge variant="default">
-                               <CheckCircle className="w-3.5 h-3.5 mr-1"/>
-                               Confirmed
-                             </Badge>
                            </li>
                         )
                     })}
@@ -224,72 +325,269 @@ export default function ParentPortal({ user }: ParentPortalProps) {
               </div>
             </CardContent>
           </Card>
+          </div>
         </TabsContent>
+        
+
       </Tabs>
 
       {selectedEvent && (
-        <Dialog open={!!selectedEvent} onOpenChange={() => setSelectedEvent(null)}>
-          <DialogContent className="sm:max-w-[425px]">
+        <Dialog open={!!selectedEvent} onOpenChange={() => {
+          setSelectedEvent(null);
+          setEditingBooking(null);
+          setSelectedChildren([]);
+        }}>
+          <DialogContent className="sm:max-w-[600px]">
             <DialogHeader>
-              <DialogTitle className="font-headline">{selectedEvent.title}</DialogTitle>
-              <DialogDescription>
-                Select a child and an available time slot.
-              </DialogDescription>
-            </DialogHeader>
-            <div className="grid gap-4 py-4">
-              {user.children && user.children.length > 1 && (
-                <div className="grid grid-cols-4 items-center gap-4">
-                  <label htmlFor="child" className="text-right">
-                    Child
-                  </label>
-                  <Select
-                    value={selectedChild}
-                    onValueChange={setSelectedChild}
-                  >
-                    <SelectTrigger className="col-span-3">
-                      <SelectValue placeholder="Select a child" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {user.children.map((child) => (
-                        <SelectItem key={child.id} value={child.id}>
-                          {child.name}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-              )}
-              <div className="grid grid-cols-4 items-start gap-4">
-                <label className="text-right pt-2">Time</label>
-                <div className="col-span-3 grid grid-cols-3 gap-2 max-h-60 overflow-y-auto p-1">
-                  {selectedEvent.availableSlots
-                  .filter(slot => !bookedSlotTimes.has(`${slot.startTime.getTime()}-${slot.teacherId}`))
-                  .map((slot) => (
-                    <Button
-                      key={`${slot.startTime.toISOString()}-${slot.teacherId}`}
-                      variant={
-                        selectedSlot?.startTime === slot.startTime && selectedSlot?.teacherId === slot.teacherId
-                          ? "default"
-                          : "outline"
-                      }
-                      onClick={() => setSelectedSlot(slot)}
-                    >
-                      {format(slot.startTime, "p")}
-                    </Button>
-                  ))}
+              <div className="flex items-center gap-3">
+                <selectedEvent.icon className="w-8 h-8 text-primary" />
+                <div>
+                  <DialogTitle className="font-headline text-xl">{selectedEvent.title}</DialogTitle>
+                  <DialogDescription className="text-base">
+                    {format(selectedEvent.date, "PPPP")} • {selectedEvent.type}
+                  </DialogDescription>
                 </div>
               </div>
+            </DialogHeader>
+            
+            <div className="space-y-6 py-4">
+              {editingBooking && (
+                <div className="bg-blue-50 border border-blue-200 rounded-lg p-3">
+                  <p className="text-sm font-medium text-blue-800">Rescheduling appointment for {user.children?.find(c => c.id === editingBooking.childId)?.name}</p>
+                  <p className="text-xs text-blue-600">Current time: {format(editingBooking.startTime, 'PPp')}</p>
+                </div>
+              )}
+              
+              {/* Child Selection */}
+              <div className="space-y-3">
+                <label className="text-sm font-semibold flex items-center gap-2">
+                  <UsersIcon className="w-4 h-4" />
+                  {editingBooking ? 'Child' : 'Select Children (Multiple allowed)'}
+                </label>
+                <div className="space-y-2 border rounded-lg p-3 bg-muted/20">
+                  {user.children?.map((child) => (
+                    <div key={child.id} className="flex items-center space-x-3">
+                      <Checkbox
+                        id={child.id}
+                        checked={selectedChildren.includes(child.id)}
+                        disabled={editingBooking && editingBooking.childId !== child.id}
+                        onCheckedChange={(checked) => {
+                          if (editingBooking) return; // Prevent changing child when editing
+                          if (checked) {
+                            setSelectedChildren(prev => [...prev, child.id]);
+                          } else {
+                            setSelectedChildren(prev => prev.filter(id => id !== child.id));
+                          }
+                        }}
+                      />
+                      <Label htmlFor={child.id} className="flex items-center gap-3 cursor-pointer flex-1">
+                        <div className="w-8 h-8 bg-primary/10 rounded-full flex items-center justify-center">
+                          <span className="text-sm font-semibold text-primary">
+                            {child.name.charAt(0)}
+                          </span>
+                        </div>
+                        <div>
+                          <p className="font-medium">{child.name}</p>
+                          <p className="text-xs text-muted-foreground">{child.grade} • Class {child.classId.replace('class', '')}</p>
+                        </div>
+                      </Label>
+                    </div>
+                  ))}
+                </div>
+                {selectedChildren.length > 1 && (
+                  <div className="text-xs text-muted-foreground bg-blue-50 border border-blue-200 rounded p-2">
+                    ℹ️ Multiple children selected. Appointments will be scheduled with 45-minute intervals automatically.
+                  </div>
+                )}
+              </div>
+
+              {/* Time Slot Selection */}
+              <div className="space-y-3">
+                <label className="text-sm font-semibold">Available Time Slots</label>
+                <div className="grid grid-cols-4 gap-2 max-h-48 overflow-y-auto p-2 border rounded-lg bg-muted/20">
+                  {selectedEvent.availableSlots
+                    .filter(slot => !bookedSlotTimes.has(`${slot.startTime.getTime()}-${slot.teacherId}`))
+                    .map((slot) => {
+                      const teacher = usersData.find(u => u.id === slot.teacherId);
+                      const isSelected = selectedSlot?.startTime === slot.startTime && selectedSlot?.teacherId === slot.teacherId;
+                      return (
+                        <Button
+                          key={`${slot.startTime.toISOString()}-${slot.teacherId}`}
+                          variant={isSelected ? "default" : "outline"}
+                          className={`h-16 flex flex-col gap-1 ${isSelected ? 'ring-2 ring-primary' : ''}`}
+                          onClick={() => setSelectedSlot(slot)}
+                        >
+                          <span className="font-semibold">{format(slot.startTime, "p")}</span>
+                          <span className="text-xs opacity-80">{teacher?.name}</span>
+                        </Button>
+                      );
+                    })}
+                </div>
+                {selectedEvent.availableSlots.filter(slot => !bookedSlotTimes.has(`${slot.startTime.getTime()}-${slot.teacherId}`)).length === 0 && (
+                  <p className="text-center text-muted-foreground py-8 border-2 border-dashed rounded-lg">
+                    No available slots for this event.
+                  </p>
+                )}
+              </div>
+
+              {/* Meeting Type Selection */}
+              <div className="space-y-3">
+                <label className="text-sm font-semibold">Meeting Type</label>
+                <RadioGroup value={meetingType} onValueChange={(value: 'physical' | 'online') => setMeetingType(value)}>
+                  <div className="flex items-center space-x-2">
+                    <RadioGroupItem value="physical" id="physical" />
+                    <Label htmlFor="physical" className="flex items-center gap-2 cursor-pointer">
+                      <MapPin className="w-4 h-4" />
+                      Physical Meeting (Default)
+                    </Label>
+                  </div>
+                  <div className="flex items-center space-x-2">
+                    <RadioGroupItem value="online" id="online" />
+                    <Label htmlFor="online" className="flex items-center gap-2 cursor-pointer">
+                      <Monitor className="w-4 h-4" />
+                      Online Meeting
+                    </Label>
+                  </div>
+                </RadioGroup>
+              </div>
+
+              {/* Booking Summary */}
+              {selectedChildren.length > 0 && selectedSlot && selectedEvent && (
+                <div className="bg-primary/5 border border-primary/20 rounded-lg p-4">
+                  <h4 className="font-semibold mb-2">Booking Summary</h4>
+                  <div className="space-y-3 text-sm">
+                    <div>
+                      <span className="text-muted-foreground">Children ({selectedChildren.length}):</span>
+                      <div className="mt-1 space-y-1">
+                        {selectedChildren.map((childId, index) => {
+                          const child = user.children?.find(c => c.id === childId);
+                          if (!child) return null;
+                          const bookingDuration = selectedEvent.duration || 30;
+                          const startTime = addMinutes(selectedSlot.startTime, index * (bookingDuration + 45));
+                          return (
+                            <div key={childId} className="flex justify-between items-center bg-white/50 rounded p-2">
+                              <span className="font-medium">{child.name} ({child.grade})</span>
+                              <span className="text-xs text-muted-foreground">{format(startTime, "p")}</span>
+                            </div>
+                          );
+                        }).filter(Boolean)}
+                      </div>
+                    </div>
+                    <p><span className="text-muted-foreground">Teacher:</span> {usersData.find(u => u.id === selectedSlot.teacherId)?.name || 'Unknown'}</p>
+                    <p><span className="text-muted-foreground">Type:</span> {meetingType === 'online' ? 'Online Meeting' : 'Physical Meeting'}</p>
+                    <p><span className="text-muted-foreground">Duration:</span> {selectedEvent.duration || 30} min per child</p>
+                  </div>
+                </div>
+              )}
             </div>
+            
             <DialogFooter>
+              <Button variant="outline" onClick={() => setSelectedEvent(null)}>
+                Cancel
+              </Button>
               <Button
-                onClick={handleBookSlot}
-                disabled={!selectedSlot || !selectedChild || isBooking}
+                onClick={() => {
+                  if (editingBooking && selectedSlot && selectedEvent) {
+                    setBookings(prev => prev.map(b => 
+                      b.id === editingBooking.id 
+                        ? { ...b, startTime: selectedSlot.startTime, endTime: addMinutes(selectedSlot.startTime, selectedEvent.duration), teacherId: selectedSlot.teacherId }
+                        : b
+                    ));
+                    toast({
+                      title: "Booking Rescheduled!",
+                      description: `Your appointment has been moved to ${format(selectedSlot.startTime, 'PPp')}.`,
+                    });
+                    setSelectedEvent(null);
+                    setEditingBooking(null);
+                    setSelectedChildren([]);
+                  } else {
+                    handleBookSlot();
+                  }
+                }}
+                disabled={!selectedSlot || selectedChildren.length === 0 || isBooking}
+                className="min-w-32"
               >
-                {isBooking ? "Booking..." : "Confirm Booking"}
+                {isBooking ? "Processing..." : editingBooking ? "Reschedule" : "Confirm Booking"}
               </Button>
             </DialogFooter>
           </DialogContent>
         </Dialog>
+      )}
+
+      {/* Apology Dialog */}
+      {apologyDialog && (
+        <Dialog open={!!apologyDialog} onOpenChange={() => setApologyDialog(null)}>
+          <DialogContent className="sm:max-w-[500px]">
+            <DialogHeader>
+              <DialogTitle className="font-headline flex items-center gap-2">
+                <MessageSquare className="w-6 h-6" />
+                Send Apology
+              </DialogTitle>
+              <DialogDescription>
+                Let the teacher know you won't be able to attend this appointment.
+              </DialogDescription>
+            </DialogHeader>
+            <div className="space-y-4">
+              <div>
+                <Label htmlFor="apology">Apology Message</Label>
+                <Textarea
+                  id="apology"
+                  placeholder="I apologize for not being able to attend..."
+                  value={apologyMessage}
+                  onChange={(e) => setApologyMessage(e.target.value)}
+                  className="mt-2"
+                />
+              </div>
+            </div>
+            <DialogFooter>
+              <Button variant="outline" onClick={() => setApologyDialog(null)}>
+                Cancel
+              </Button>
+              <Button
+                onClick={() => {
+                  // Update booking with apology
+                  const booking = bookings.find(b => b.id === apologyDialog);
+                  if (booking) {
+                    setBookings(prev => prev.map(b => 
+                      b.id === apologyDialog 
+                        ? { ...b, apologyMessage, status: 'cancelled' as const }
+                        : b
+                    ));
+                    toast({
+                      title: "Apology Sent",
+                      description: "Your apology message has been sent to the teacher.",
+                    });
+                  }
+                  setApologyDialog(null);
+                  setApologyMessage('');
+                }}
+                disabled={!apologyMessage.trim()}
+              >
+                Send Apology
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      )}
+
+      {/* Cancel Booking Confirmation */}
+      {deletingBooking && (
+        <AlertDialog open={!!deletingBooking} onOpenChange={() => setDeletingBooking(null)}>
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>Cancel Booking</AlertDialogTitle>
+              <AlertDialogDescription>
+                Are you sure you want to cancel this appointment? This action cannot be undone.
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel>Keep Booking</AlertDialogCancel>
+              <AlertDialogAction onClick={() => handleCancelBooking(deletingBooking)}>
+                Cancel Booking
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
       )}
     </div>
   );

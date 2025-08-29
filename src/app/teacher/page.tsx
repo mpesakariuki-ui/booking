@@ -1,4 +1,3 @@
-
 "use client";
 
 import TeacherDashboard from "@/components/teacher/teacher-dashboard";
